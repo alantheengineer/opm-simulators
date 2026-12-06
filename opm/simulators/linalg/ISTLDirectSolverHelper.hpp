@@ -20,7 +20,10 @@
 #ifndef OPM_ISTL_DIRECT_SOLVER_HELPER_HEADER_INCLUDED
 #define OPM_ISTL_DIRECT_SOLVER_HELPER_HEADER_INCLUDED
 
+// From DUNE 2.10; without it the version checks below take the pre-2.12 branches
+#if __has_include(<dune-istl-config.hh>)
 #include <dune-istl-config.hh>
+#endif
 #include <dune/common/version.hh>
 
 //! \file Utilites to handle differences in DUNE ISTL versions for direct solvers.
