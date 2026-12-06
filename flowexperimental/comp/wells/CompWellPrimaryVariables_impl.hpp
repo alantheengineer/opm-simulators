@@ -208,11 +208,12 @@ template <typename FluidSystem, typename Indices>
 template <typename T>
 typename CompWellPrimaryVariables<FluidSystem, Indices>::template FluidState<T>
 CompWellPrimaryVariables<FluidSystem, Indices>::
-toFluidState() const
+toFluidState(const unsigned eos_region) const
 {
     static_assert(std::is_same_v<T, Scalar> || std::is_same_v<T, EvalWell>, "Unsupported type in CompWellPrimaryVariables::toFluidState");
 
     CompositionalFluidState<T, FluidSystem> fluid_state;
+    fluid_state.setEosRegionIndex(eos_region);
     const auto& pressure = getValue_<T>(Bhp);
     std::array<T, FluidSystem::numComponents> total_molar_fractions;
     T sum = 0.;

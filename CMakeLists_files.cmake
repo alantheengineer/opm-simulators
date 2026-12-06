@@ -348,6 +348,8 @@ if(CUDA_FOUND OR hip_FOUND)
 
   # HEADERS
   ADD_CUDA_OR_HIP_FILE(PUBLIC_HEADER_FILES opm/simulators/linalg GpuBlackoilIntensiveQuantitiesDispatcher.hpp)
+  ADD_CUDA_OR_HIP_FILE(PUBLIC_HEADER_FILES opm/simulators/linalg GpuFlowGasWaterEnergyBridge.hpp)
+  ADD_CUDA_OR_HIP_FILE(PUBLIC_HEADER_FILES opm/simulators/linalg GpuFlowGasWaterEnergyContract.hpp)
   ADD_CUDA_OR_HIP_FILE(PUBLIC_HEADER_FILES opm/simulators/linalg GpuFlowGasWaterEnergyTypeTags.hpp)
   ADD_CUDA_OR_HIP_FILE(PUBLIC_HEADER_FILES opm/simulators/linalg detail/autotuner.hpp)
   ADD_CUDA_OR_HIP_FILE(PUBLIC_HEADER_FILES opm/simulators/linalg detail/coloringAndReorderingUtils.hpp)
@@ -506,6 +508,7 @@ list (APPEND TEST_SOURCE_FILES
   tests/test_compwell_pvt_region.cpp
   tests/test_compwell_schedule_stop.cpp
   tests/test_compwell_zero_rate_targets.cpp
+  tests/test_cnv_relaxation.cpp
   tests/test_convergenceoutputconfiguration.cpp
   tests/test_convergencereport.cpp
   tests/test_deferredlogger.cpp
@@ -513,6 +516,8 @@ list (APPEND TEST_SOURCE_FILES
   tests/test_group_control_retention.cpp
   tests/test_group_higher_constraints.cpp
   tests/test_drsdt_initial_rs.cpp
+  tests/test_dualporosity_keywords.cpp
+  tests/test_dualporosity_trans.cpp
   tests/test_numaquifer_equilibration.cpp
   tests/test_equil.cpp
   tests/test_explicitinitialsaturations.cpp
@@ -602,6 +607,10 @@ if(CUDA_FOUND)
 endif()
 
 if(CUDA_FOUND OR hip_FOUND)
+  # Headers included by the GPU tests. Not in TEST_SOURCE_FILES, since every entry
+  # there becomes a test executable. With HIP, they are hipified next to the tests.
+  ADD_CUDA_OR_HIP_FILE(TEST_HELPER_HEADER_FILES tests GpuTestHelpers.hpp)
+
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_converttofloatadapter.cpp)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_cublas_handle.cpp)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_cublas_safe_call.cpp)
@@ -613,6 +622,7 @@ if(CUDA_FOUND OR hip_FOUND)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_cuda_check_last_error.cpp)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_GpuDILU.cpp)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_GpuJac.cpp)
+  ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_GpuPropertyAssemblyBridge.cu)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_GpuSeqILU0.cpp)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_cusparse_handle.cpp)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_cuSparse_matrix_operations.cpp)
@@ -623,12 +633,15 @@ if(CUDA_FOUND OR hip_FOUND)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_safe_conversion.cpp)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_solver_adapter.cpp)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpu_ad.cu)
+  ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpu_ecl_material_law_manager.cu)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpu_ecl_thermal_law_manager.cu)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpu_linear_two_phase_material.cu)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpuPvt.cu)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpuConstantCompressibilityWaterPvt.cu)
+  ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpuDryGasPvt.cu)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpuLiveOilPvt.cu)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpuTabulatedFunctions.cu)
+  ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpuWetGasPvt.cu)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpu_smart_pointers.cu)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpu_resources.cu)
   ADD_CUDA_OR_HIP_FILE(TEST_SOURCE_FILES tests test_gpu_pointer_attributes.cpp)
@@ -658,11 +671,14 @@ if(CUDA_FOUND OR hip_FOUND)
   if(NOT CONVERT_CUDA_TO_HIP)
     set(CU_FILES_NEEDING_RELAXED_CONSTEXPR
       tests/gpuistl/test_gpu_ad.cu
+      tests/gpuistl/test_gpu_ecl_material_law_manager.cu
       tests/gpuistl/test_gpu_linear_two_phase_material.cu
       tests/gpuistl/test_gpuPvt.cu
       tests/gpuistl/test_gpuConstantCompressibilityWaterPvt.cu
+      tests/gpuistl/test_gpuDryGasPvt.cu
       tests/gpuistl/test_gpuLiveOilPvt.cu
       tests/gpuistl/test_gpuTabulatedFunctions.cu
+      tests/gpuistl/test_gpuWetGasPvt.cu
       tests/gpuistl/test_gpuBlackOilFluidSystem.cu
       tests/gpuistl/test_GpuSparseMatrix.cu
       tests/gpuistl/test_GpuSparseTable.cu
@@ -726,6 +742,7 @@ list (APPEND TEST_DATA_FILES
   tests/numaquifer_equil_immobile.DATA
   tests/numaquifer_equil_mismatch.DATA
   tests/numaquifer_equil_tolerance.DATA
+  tests/numaquifer_aqucon_rates.DATA
   tests/equil_capillary.DATA
   tests/equil_capillary_overlap.DATA
   tests/equil_capillary_swatinit.DATA
@@ -803,6 +820,9 @@ list (APPEND TEST_DATA_FILES
   tests/RC_MASTER_GROUP_EXCLUSION_GLIFTOPT.DATA
   tests/RC_MASTER_GROUP_EXCLUSION_ZERO_GUIDE_RATES.DATA
   tests/RC_MASTER_GROUP_EXCLUSION_NESTED.DATA
+  tests/RC_MASTER_GROUP_EXCLUSION_NO_GUIDE_RATE_NO_TARGET.DATA
+  tests/RC_MASTER_GROUP_EXCLUSION_NO_GUIDE_RATE_OWN_TARGET.DATA
+  tests/RC_MASTER_GROUP_EXCLUSION_NO_GUIDE_RATE_UNDER_TARGET.DATA
   tests/RC_MASTER_GROUP_EXCLUSION_SIBLINGS.DATA
   tests/RC_MASTER_GROUP_EXCLUSION_WATER_GAS.DATA
   tests/include/rc_master_group_exclusion_controls.inc
@@ -941,6 +961,7 @@ list (APPEND PUBLIC_HEADER_FILES
   opm/models/discretization/common/tpfalinearizergpukernels.hh
   opm/models/discretization/common/tpfalinearizergpuparams.hh
   opm/models/discretization/common/tpfalinearizerstructs.hh
+  opm/models/discretization/common/tpfasparsitypattern.hh
   opm/models/discretization/common/tpsalinearizer.hpp
   opm/models/discretization/ecfv/ecfvbaseoutputmodule.hh
   opm/models/discretization/ecfv/ecfvdiscretization.hh
@@ -1038,6 +1059,7 @@ list (APPEND PUBLIC_HEADER_FILES
   opm/models/ptflash/flashindices.hh
   opm/models/ptflash/flashintensivequantities.hh
   opm/models/ptflash/flashlocalresidual.hh
+  opm/models/ptflash/flashlocalresidualtpfa.hh
   opm/models/ptflash/flashmodel.hh
   opm/models/ptflash/flashnewtonmethod.hh
   opm/models/ptflash/flashparameters.hh
@@ -1106,6 +1128,7 @@ list (APPEND PUBLIC_HEADER_FILES
   opm/simulators/flow/NonlinearSystem_impl.hpp
   opm/simulators/flow/NonlinearSystemCompositional.hpp
   opm/simulators/flow/NonlinearSystemCompositional_impl.hpp
+  opm/simulators/flow/CnvRelaxation.hpp
   opm/simulators/flow/CO2H2Container.hpp
   opm/simulators/flow/CollectDataOnIORank.hpp
   opm/simulators/flow/CollectDataOnIORank_impl.hpp
@@ -1118,6 +1141,7 @@ list (APPEND PUBLIC_HEADER_FILES
   opm/simulators/flow/control/FlowControlDriver.hpp
   opm/simulators/flow/countGlobalCells.hpp
   opm/simulators/flow/CpGridVanguard.hpp
+  opm/simulators/flow/DisabledTracerModel.hpp
   opm/simulators/flow/DummyGradientCalculator.hpp
   opm/simulators/flow/EclGenericWriter.hpp
   opm/simulators/flow/EclGenericWriter_impl.hpp
@@ -1130,6 +1154,7 @@ list (APPEND PUBLIC_HEADER_FILES
   opm/simulators/flow/FacePropertiesTPSA_impl.hpp
   opm/simulators/flow/FemCpGridCompat.hpp
   opm/simulators/flow/FIBlackoilModel.hpp
+  opm/simulators/flow/FICompositionalModel.hpp
   opm/simulators/flow/GpuFlowProblem.hpp
   opm/simulators/flow/SimpleFIBlackOilModel.hpp
   opm/simulators/flow/FIPContainer.hpp
@@ -1225,8 +1250,10 @@ list (APPEND PUBLIC_HEADER_FILES
   opm/simulators/aquifers/SupportsFaceTag.hpp
   opm/simulators/linalg/AbstractISTLSolver.hpp
   opm/simulators/linalg/amgcpr.hh
+  opm/simulators/linalg/BCRSMatrix.hpp
   opm/simulators/linalg/bicgstabsolver.hh
   opm/simulators/linalg/blacklist.hh
+  opm/simulators/linalg/BlockVector.hpp
   opm/simulators/linalg/combinedcriterion.hh
   opm/simulators/linalg/convergencecriterion.hh
   opm/simulators/linalg/DILU.hpp
@@ -1447,6 +1474,7 @@ list (APPEND PUBLIC_HEADER_FILES
   opm/simulators/wells/WellInterfaceIndices.hpp
   opm/simulators/wells/WellPerformanceEventTracker.hpp
   opm/simulators/wells/WellProdIndexCalculator.hpp
+  opm/simulators/wells/WellSolveRecovery.hpp
   opm/simulators/wells/WellState.hpp
   opm/simulators/wells/WellTest.hpp
   opm/simulators/wells/WellTracerRate.hpp
@@ -1644,5 +1672,5 @@ if(AMGX_FOUND)
 endif()
 
 if(CONVERT_CUDA_TO_HIP)
-  add_custom_target(hipified_headers  DEPENDS ${PUBLIC_HEADER_FILES_HIPIFIED})
+  add_custom_target(hipified_headers  DEPENDS ${PUBLIC_HEADER_FILES_HIPIFIED} ${TEST_HELPER_HEADER_FILES_HIPIFIED})
 endif()

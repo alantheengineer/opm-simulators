@@ -161,6 +161,7 @@ CompWellModel<TypeTag>::
 createWellContainer()
 {
     const auto nw = wells_ecl_.size();
+    const auto& problem = simulator_.problem();
     well_container_.clear();
     for (auto w = 0 * nw; w < nw; ++w) {
         const auto& well_name = wells_ecl_[w].name();
@@ -178,9 +179,12 @@ createWellContainer()
         // as for the black-oil wells, the PVT region of the first connection cell
         const unsigned pvt_region_idx
             = simulator_.problem().pvtRegionIndex(well_connection_data_[w].front().cell_index);
+        // The wellbore takes the EOS region of the cell of its first open connection.
+        const auto eos_region = problem.eosRegionIndex(well_connection_data_[w].front().cell_index);
         well_container_.emplace_back(std::make_shared<CompWell<TypeTag>>(wells_ecl_[w], w, well_connection_data_[w],
                                                                           dwell_fraction_max_, dbhp_max_rel_,
                                                                           pvt_region_idx,
+                                                                          eos_region,
                                                                           damp_section_densities_));
     }
 }
@@ -374,13 +378,19 @@ void
 CompWellModel<TypeTag>::
 beginIteration()
 {
-    // do we need to do every iteration here?
-    const auto& grid = simulator_.vanguard().grid();
-    const auto& gridView = grid.leafGridView();
-    ElementContext elemCtx(simulator_);
-    for (const auto& elem : elements(gridView, Dune::Partitions::interior)) {
-        elemCtx.updatePrimaryStencil(elem);
-        elemCtx.updatePrimaryIntensiveQuantities(/*timeIdx=*/0);
+    // The wells read the cached intensive quantities of their cells. flow_comp
+    // keeps the cache current, while the Newton method of flowexp_comp
+    // invalidates it after each update.
+    const auto& model = simulator_.model();
+    const bool cacheCurrent
+        = std::ranges::all_of(well_connection_data_, [&model](const auto& connections) {
+              return std::ranges::all_of(connections, [&model](const auto& connection) {
+                  return model.cachedIntensiveQuantities(connection.cell_index, /*timeIdx=*/0)
+                      != nullptr;
+              });
+          });
+    if (!cacheCurrent) {
+        model.invalidateAndUpdateIntensiveQuantities(/*timeIdx=*/0);
     }
 
     assemble(simulator_.timeStepSize());
@@ -426,6 +436,31 @@ computeTotalRatesForDof(RateVector& rate,
                         unsigned globalIdx) const {
     for (const auto& well: well_container_) {
         well->addCellRates(rate, globalIdx);
+    }
+}
+
+template <typename TypeTag>
+void
+CompWellModel<TypeTag>::
+addReservoirSourceTerms(GlobalEqVector& residual,
+                        const std::vector<typename SparseMatrixAdapter::MatrixBlock*>&
+                            diagMatAddress) const
+{
+    // Not parallelised with OpenMP: a cell perforated by several wells would be
+    // written by more than one thread.
+    for (const auto& well : well_container_) {
+        const auto& cells = well->cells();
+        const auto& rates = well->connectionRates();
+        for (std::size_t con = 0; con < rates.size(); ++con) {
+            const auto cellIdx = cells[con];
+            auto rate = rates[con];
+            rate *= -1.0;
+            VectorBlockType res(0.0);
+            typename SparseMatrixAdapter::MatrixBlock bMat(0.0);
+            simulator_.model().linearizer().setResAndJacobi(res, bMat, rate);
+            residual[cellIdx] += res;
+            *diagMatAddress[cellIdx] += bMat;
+        }
     }
 }
 

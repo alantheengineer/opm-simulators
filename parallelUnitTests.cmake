@@ -61,6 +61,20 @@ opm_add_test(test_gatherdeferredlogger
     4
 )
 
+opm_add_test(test_wellsolverecovery
+  DEPENDS
+    opmsimulators
+  LIBRARIES
+    opmsimulators
+    Boost::unit_test_framework
+  SOURCES
+    tests/test_wellsolverecovery.cpp
+  DRIVER_ARGS
+    -n 2
+  PROCESSORS
+    2
+)
+
 opm_add_test(test_parallelwellinfo_mpi
   EXE_TARGET
     test_parallelwellinfo
@@ -210,6 +224,18 @@ foreach(NPROC 2 3 4)
       test_NumericalAquiferEquilibrationCheck
     DRIVER_ARGS
       -n ${NPROC}
+    PROCESSORS
+      ${NPROC}
+  )
+  opm_add_test(test_parallel_numaquifer_aqucon_rates_np${NPROC}
+    EXE_TARGET
+      test_numaquifer_equilibration
+    DRIVER_ARGS
+      -n ${NPROC}
+    TEST_ARGS
+      --run_test=NumericalAquiferReportsOnlyAquconRates
+    WORKING_DIRECTORY
+      ${PROJECT_BINARY_DIR}/tests
     PROCESSORS
       ${NPROC}
   )

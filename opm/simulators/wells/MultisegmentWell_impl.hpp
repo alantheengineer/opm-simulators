@@ -742,11 +742,15 @@ namespace Opm
         const Scalar max_pressure_change = this->param_.max_pressure_change_ms_wells_;
         const bool stop_or_zero_rate_target =
             this->stoppedOrZeroRateTarget(groupStateHelper);
+        const auto controlled_phases = stop_or_zero_rate_target
+            ? std::array<bool, 3>{false, false, false}
+            : this->rateControlledPhases(well_state.well(this->index_of_well_));
         this->primary_variables_.updateNewton(dwells,
                                               relaxation_factor,
                                               dFLimit,
                                               stop_or_zero_rate_target,
-                                              max_pressure_change);
+                                              max_pressure_change,
+                                              controlled_phases);
 
         const auto& summary_state = simulator.vanguard().summaryState();
         this->primary_variables_.copyToWellState(*this, getRefDensity(),
@@ -1703,7 +1707,9 @@ namespace Opm
 
         const int max_iter_number = this->param_.max_inner_iter_ms_wells_;
 
-        {
+        // The cached equations are not those of the zero-rate system, and may be left
+        // from a failed solve. A zero-rate solve assembles its own before checking them.
+        if (!solving_with_zero_rate) {
             // getWellFiniteResiduals returns false for nan/inf residuals
             const auto& [isFinite, residuals] = this->getFiniteWellResiduals(Base::B_avg_, deferred_logger);
             if(!isFinite)

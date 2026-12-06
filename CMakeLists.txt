@@ -375,14 +375,18 @@ macro(opm-simulators_sources_hook)
       tests/gpuistl/test_blackoilfluidstategpu.cu
       tests/gpuistl/test_blackoilintensivequantities_gpu.cu
       tests/gpuistl/test_gpu_ad.cu
+      tests/gpuistl/test_gpu_ecl_material_law_manager.cu
       tests/gpuistl/test_gpu_ecl_thermal_law_manager.cu
       tests/gpuistl/test_gpu_linear_two_phase_material.cu
       tests/gpuistl/test_gpuPvt.cu
       tests/gpuistl/test_gpuConstantCompressibilityWaterPvt.cu
+      tests/gpuistl/test_gpuDryGasPvt.cu
       tests/gpuistl/test_gpuLiveOilPvt.cu
       tests/gpuistl/test_gpuTabulatedFunctions.cu
+      tests/gpuistl/test_gpuWetGasPvt.cu
       tests/gpuistl/test_gpuBlackOilFluidSystem.cu
       tests/gpuistl/test_GpuAssemblyBridge.cu
+      tests/gpuistl/test_GpuPropertyAssemblyBridge.cu
       tests/gpuistl/test_GpuSparseMatrix.cu
       tests/gpuistl/test_GpuSparseTable.cu
       tests/gpuistl/test_MiniMatrix.cu
@@ -476,7 +480,10 @@ macro(opm-simulators_tests_hook)
     )
   endif()
 
-  include(${CMAKE_CURRENT_SOURCE_DIR}/modelTests.cmake)
+  # These tests run the programs in examples/
+  if(BUILD_EXAMPLES)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/modelTests.cmake)
+  endif()
 
   # Look for the opm-tests repository; if found the variable
   # HAVE_OPM_TESTS will be set to true.
@@ -505,6 +512,17 @@ macro(opm-simulators_tests_hook)
     target_link_libraries(test_HyprePreconditionerCPU PRIVATE HYPRE::HYPRE)
   endif()
 
+  # The hipified GPU tests include hipified test helper headers, which are generated
+  # by the hipified_headers target.
+  if(CONVERT_CUDA_TO_HIP)
+    foreach(hip_test IN LISTS TEST_SOURCE_FILES_HIPIFIED)
+      get_filename_component(hip_test_target ${hip_test} NAME_WE)
+      if(TARGET ${hip_test_target})
+        add_dependencies(${hip_test_target} hipified_headers)
+      endif()
+    endforeach()
+  endif()
+
   if(CUDA_FOUND OR hip_FOUND)
     # CUISTL
     set(gpu_label "gpu_cuda")
@@ -528,6 +546,7 @@ macro(opm-simulators_tests_hook)
                  cuVector_operations
                  deviceBlockOperations
                  gpu_ad
+                 gpu_ecl_material_law_manager
                  gpu_ecl_thermal_law_manager
                  gpu_linear_two_phase_material
                  gpu_pointer_attributes
@@ -540,9 +559,12 @@ macro(opm-simulators_tests_hook)
                  gpuConstantCompressibilityWaterPvt
                  GpuDILU
                  GpuJac
+                 gpuDryGasPvt
                  gpuLiveOilPvt
+                 gpuWetGasPvt
                  GpuOwnerOverlapCopy
                  GpuPressureTransferPolicy
+                 GpuPropertyAssemblyBridge
                  gpuPvt
                  GpuSeqILU0
                  GpuSparseMatrix
