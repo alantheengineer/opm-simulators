@@ -85,8 +85,18 @@ jobs:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          # ghcr.io sometimes rejects a manifest with "unknown blob" after taking every
+          # layer; a second push goes through
+          push() {
+            for attempt in 1 2 3 4; do
+              docker push "$1" && return 0
+              echo "push of $1 failed, attempt $attempt"
+              sleep $((attempt * 20))
+            done
+            return 1
+          }
           for tag in deploy "${{ github.sha }}"; do
             docker tag opm-flow:test "$IMAGE:$tag"
-            docker push "$IMAGE:$tag"
+            push "$IMAGE:$tag"
           done
           echo "Published $IMAGE:${{ github.sha }}" >> "$GITHUB_STEP_SUMMARY"
