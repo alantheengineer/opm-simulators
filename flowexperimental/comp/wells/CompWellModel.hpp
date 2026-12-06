@@ -39,6 +39,8 @@
 
 #include <opm/simulators/timestepping/SimulatorReport.hpp>
 
+#include <opm/simulators/linalg/BlockVector.hpp>
+
 #include <cstddef>
 #include <map>
 #include <stdexcept>
@@ -82,7 +84,7 @@ public:
     using Indices = GetPropType<TypeTag, Properties::Indices>;
     static const int numEq = Indices::numEq;
     using VectorBlockType = Dune::FieldVector<Scalar, numEq>;
-    typedef Dune::BlockVector<VectorBlockType> BVector;
+    typedef Opm::BlockVector<VectorBlockType> BVector;
 
 
     // TODO: Scalar will probably to be TypeTag later
@@ -133,6 +135,12 @@ public:
     void endEpisode() {}
 
     void computeTotalRatesForDof(RateVector& /*rate*/, unsigned /*globalIdx*/) const;
+
+    // Adds the well sources to the residual and the diagonal Jacobian blocks in
+    // one pass, which the TPFA linearizer does with --separate-sparse-source-terms.
+    void addReservoirSourceTerms(GlobalEqVector& residual,
+                                 const std::vector<typename SparseMatrixAdapter::MatrixBlock*>&
+                                     diagMatAddress) const;
     //
     [[nodiscard]] data::Wells wellData() const;
 

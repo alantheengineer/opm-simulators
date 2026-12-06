@@ -148,6 +148,7 @@ public:
         ConditionalStorage<enableFullyImplicitThermal, double> outAlpha;
         ConditionalStorage<enableDiffusion, double> diffusivity;
         ConditionalStorage<enableDispersion, double> dispersivity;
+        ConditionalStorage<enablePolymer, double> dist;
     };
 
     /*!
@@ -343,6 +344,12 @@ public:
         const Scalar outAlpha = problem.thermalHalfTransmissibility(globalIndexEx, globalIndexIn);
         const Scalar diffusivity = problem.diffusivity(globalIndexEx, globalIndexIn);
         const Scalar dispersivity = problem.dispersivity(globalIndexEx, globalIndexIn);
+        // distance between cell centers (only needed for polymer)
+        Scalar dist = 0.0;
+        if constexpr (enablePolymer) {
+            dist = (elemCtx.pos(interiorDofIdx, timeIdx) - elemCtx.pos(exteriorDofIdx, timeIdx))
+                       .two_norm();
+        }
 
         const ResidualNBInfo res_nbinfo {trans,
                                          faceArea,
@@ -355,7 +362,8 @@ public:
                                          inAlpha,
                                          outAlpha,
                                          diffusivity,
-                                         dispersivity};
+                                         dispersivity,
+                                         dist};
 
         calculateFluxes_(flux,
                          darcy,
@@ -391,6 +399,11 @@ public:
         FaceDir::DirEnum facedir = nbInfo.faceDir;
 
         const FluidSystem& fsys = intQuantsIn.getFluidSystem();
+
+        // water volume flux, needed for solvent dissolved in water or polymer flow, which
+        // also needs water phase upstream cell
+        ConditionalStorage<enableSolvent || enablePolymer, Evaluation> waterVolumeFlux(0.0);
+        ConditionalStorage<enablePolymer, bool> waterUpIsIn(true);
 
         for (unsigned phaseIdx = 0; phaseIdx < numPhases; ++phaseIdx) {
             if (!fsys.phaseIsActive(phaseIdx)) {
@@ -443,10 +456,23 @@ public:
                        * (-trans / faceArea));
             }
 
+            if constexpr (enableSolvent) {
+                if (phaseIdx == waterPhaseIdx) {
+                    *waterVolumeFlux = darcyFlux;
+                }
+            }
+
             unsigned activeCompIdx
                 = fsys.canonicalToActiveCompIdx(fsys.solventComponentIndex(phaseIdx));
             // NB! For the FLORES fluxes without derivatives
             darcy[conti0EqIdx + activeCompIdx] = darcyFlux.value() * faceArea;
+
+            if constexpr (enablePolymer) {
+                if (phaseIdx == waterPhaseIdx) {
+                    *waterVolumeFlux = darcyFlux;
+                    *waterUpIsIn = (globalUpIndex == globalIndexIn);
+                }
+            }
 
             unsigned pvtRegionIdx = up.pvtRegionIndex();
             // if (upIdx == globalFocusDofIdx){
@@ -469,6 +495,13 @@ public:
                     BrineModule::template addBrineFluxes_<Evaluation, FluidState>(
                         flux, phaseIdx, darcyFlux, up.fluidState());
                 }
+                if constexpr (enableExtbo) {
+                    ExtboModule::template addExtboFluxes_<Evaluation>(
+                        flux, phaseIdx, darcyFlux, up);
+                }
+                if constexpr (enableFoam) {
+                    FoamModule::template addFoamFluxes_<Evaluation>(flux, phaseIdx, darcyFlux, up);
+                }
             } else {
                 const auto& invB = getInvB_<FluidSystem, FluidState, Scalar>(
                     up.fluidState(), phaseIdx, pvtRegionIdx, fsys);
@@ -487,26 +520,75 @@ public:
                     BrineModule::template addBrineFluxes_<Scalar, FluidState>(
                         flux, phaseIdx, darcyFlux, up.fluidState());
                 }
+                if constexpr (enableExtbo) {
+                    ExtboModule::template addExtboFluxes_<Scalar>(flux, phaseIdx, darcyFlux, up);
+                }
+                if constexpr (enableFoam) {
+                    FoamModule::template addFoamFluxes_<Scalar>(flux, phaseIdx, darcyFlux, up);
+                }
             }
         }
 
         // deal with solvents (if present)
-        static_assert(
-            !enableSolvent,
-            "Relevant computeFlux() method must be implemented for this module before enabling.");
-        // SolventModule::computeFlux(flux, elemCtx, scvfIdx, timeIdx);
-
-        // deal with zFracton (if present)
-        static_assert(
-            !enableExtbo,
-            "Relevant computeFlux() method must be implemented for this module before enabling.");
-        // ExtboModule::computeFlux(flux, elemCtx, scvfIdx, timeIdx);
+        if constexpr (enableSolvent) {
+            constexpr unsigned interiorDofIdx = 0;
+            constexpr unsigned exteriorDofIdx = 1;
+            unsigned solventUpIdx;
+            unsigned solventDnIdx;
+            Evaluation solventVolumeFlux;
+            ExtensiveQuantities::updateSolventVolumeFlux(solventVolumeFlux,
+                                                         solventUpIdx,
+                                                         solventDnIdx,
+                                                         interiorDofIdx,
+                                                         exteriorDofIdx,
+                                                         intQuantsIn,
+                                                         intQuantsEx,
+                                                         thpresInToEx,
+                                                         thpresExToIn,
+                                                         trans,
+                                                         faceArea,
+                                                         distZg);
+            if (solventUpIdx == interiorDofIdx) {
+                SolventModule::template addSolventFluxes_<Evaluation>(
+                    flux, solventVolumeFlux, *waterVolumeFlux, intQuantsIn);
+                if constexpr (enableFoam) {
+                    FoamModule::template addFoamSolventFluxes_<Evaluation>(
+                        flux, solventVolumeFlux, intQuantsIn);
+                }
+            } else {
+                SolventModule::template addSolventFluxes_<Scalar>(
+                    flux, solventVolumeFlux, *waterVolumeFlux, intQuantsEx);
+                if constexpr (enableFoam) {
+                    FoamModule::template addFoamSolventFluxes_<Scalar>(
+                        flux, solventVolumeFlux, intQuantsEx);
+                }
+            }
+        }
 
         // deal with polymer (if present)
-        static_assert(
-            !enablePolymer,
-            "Relevant computeFlux() method must be implemented for this module before enabling.");
-        // PolymerModule::computeFlux(flux, elemCtx, scvfIdx, timeIdx);
+        if constexpr (enablePolymer) {
+            const IntensiveQuantities& up = *waterUpIsIn ? intQuantsIn : intQuantsEx;
+            Evaluation waterShearFactor = 1.0;
+            Evaluation polymerShearFactor = 1.0;
+            if (PolymerModule::hasPlyshlog()) {
+                ExtensiveQuantities::updateShearMultipliers(waterShearFactor,
+                                                            polymerShearFactor,
+                                                            *waterVolumeFlux,
+                                                            intQuantsIn,
+                                                            intQuantsEx,
+                                                            *waterUpIsIn,
+                                                            trans,
+                                                            faceArea,
+                                                            nbInfo.dist);
+            }
+            if (*waterUpIsIn) {
+                PolymerModule::template addPolymerFluxes_<Evaluation>(
+                    flux, *waterVolumeFlux, waterShearFactor, polymerShearFactor, up);
+            } else {
+                PolymerModule::template addPolymerFluxes_<Scalar>(
+                    flux, *waterVolumeFlux, waterShearFactor, polymerShearFactor, up);
+            }
+        }
 
         // deal with convective mixing
         if constexpr (enableConvectiveMixing) {
@@ -546,12 +628,6 @@ public:
         }
         // NB need to be tha last energy call since it does scaling
         // EnergyModule::computeFlux(flux, elemCtx, scvfIdx, timeIdx);
-
-        // deal with foam (if present)
-        static_assert(
-            !enableFoam,
-            "Relevant computeFlux() method must be implemented for this module before enabling.");
-        // FoamModule::computeFlux(flux, elemCtx, scvfIdx, timeIdx);
 
         // deal with diffusion (if present). opm-models expects per area flux (added in the
         // tmpdiffusivity).
@@ -691,12 +767,20 @@ public:
             EnergyModule::addHeatFlux(bdyFlux, heatFlux);
         }
 
-        static_assert(
-            !enableSolvent,
-            "Relevant treatment of boundary conditions must be implemented before enabling.");
-        static_assert(
-            !enablePolymer,
-            "Relevant treatment of boundary conditions must be implemented before enabling.");
+        if constexpr (enableSolvent) {
+            // NOTE: the treatment of solvent boundary flux follows element context version with
+            // its limitations: (i) solvent flux = gas flux and (ii) no flux of dissolved solvent
+            // in water
+            const Evaluation solventVolumeFlux
+                = (upIdx[gasPhaseIdx] == 0) ? volumeFlux[gasPhaseIdx] : Evaluation(0.0);
+            SolventModule::template addSolventFluxes_<Evaluation>(
+                bdyFlux, solventVolumeFlux, /*waterVolumeFlux=*/Evaluation(0.0), insideIntQuants);
+        }
+
+        if constexpr (enablePolymer) {
+            bdyFlux[Indices::contiPolymerEqIdx]
+                = volumeFlux[waterPhaseIdx] * insideIntQuants.polymerConcentration();
+        }
 
         const FluidSystem& fsys = insideIntQuants.getFluidSystem();
 

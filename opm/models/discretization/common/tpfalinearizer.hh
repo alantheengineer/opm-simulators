@@ -147,6 +147,7 @@ class TpfaLinearizer
     static constexpr bool enableFullyImplicitThermal = (getPropValue<TypeTag, Properties::EnergyModuleType>() == EnergyModules::FullyImplicitThermal);
     static constexpr bool enableDiffusion = getPropValue<TypeTag, Properties::EnableDiffusion>();
     static constexpr bool enableDispersion = getPropValue<TypeTag, Properties::EnableDispersion>();
+    static constexpr bool enablePolymer = getPropValue<TypeTag, Properties::EnablePolymer>();
     static const bool enableBioeffects = getPropValue<TypeTag, Properties::EnableBioeffects>();
 
     // copying the linearizer is not a good idea
@@ -293,6 +294,14 @@ public:
 
     bool gpuSystemActive() const { return gpuLinearizer_.gpuSystemActive(); }
 
+#if HAVE_CUDA && OPM_IS_COMPILING_WITH_GPU_COMPILER
+    //! Whether the last assembly borrowed model-owned device IQs.
+    bool usesGpuPropertyAssemblyBridge() const
+    {
+        return gpuLinearizer_.usesGpuPropertyAssemblyBridge();
+    }
+#endif
+
     decltype(auto) gpuJacobian() { return gpuLinearizer_.gpuJacobian(); }
     decltype(auto) gpuResidual() { return gpuLinearizer_.gpuResidual(); }
     decltype(auto) flattenedGpuResidual() { return gpuLinearizer_.flattenedGpuResidual(); }
@@ -402,6 +411,17 @@ public:
 
     const auto& getNeighborInfo() const {
         return neighborInfo_;
+    }
+
+    /*!
+     * \brief Return constant reference to the boundary faces with their boundary
+     *        condition data.
+     *
+     * (This object is only non-empty if the problem has non-trivial boundary conditions.)
+     */
+    const auto& getBoundaryInfo() const
+    {
+        return boundaryInfo_;
     }
 
 
@@ -540,6 +560,7 @@ private:
                                               {},
                                               {},
                                               {},
+                                              {},
                                               {}};
                         if constexpr (enableFullyImplicitThermal) {
                             nbinfo.inAlpha = problem_().thermalHalfTransmissibility(myIdx, neighborIdx);
@@ -550,6 +571,11 @@ private:
                         }
                         if constexpr (enableDispersion) {
                             nbinfo.dispersivity = problem_().dispersivity(myIdx, neighborIdx);
+                        }
+                        if constexpr (enablePolymer) {
+                            nbinfo.dist = (stencil.subControlVolume(primaryDofIdx).globalPos()
+                                           - stencil.subControlVolume(dofIdx).globalPos())
+                                              .two_norm();
                         }
                         loc_nbinfo[dofIdx - 1] = NeighborInfoCPU{neighborIdx, nbinfo, nullptr};
                     }
@@ -572,7 +598,7 @@ private:
                         const auto& exFluidState = problem_().boundaryFluidState(myIdx, dir_id);
                         BoundaryConditionDataCPU bcdata {type,
                                                          massrate,
-                                                         exFluidState.pvtRegionIndex(),
+                                                         problem_().pvtRegionIndex(myIdx),
                                                          bfIndex,
                                                          bf.area(),
                                                          bf.integrationPos()[dimWorld - 1],
@@ -623,6 +649,17 @@ private:
         gpuLinearizer_.resetSystem();
     }
 
+    // The face velocities of all cells, stored at every linearization, are used internally by
+    // dispersion (DISPERC), by the bioeffects modules, and by the tracer model for its
+    // advective fluxes
+    bool velocityNeededInternally_() const
+    {
+        const auto& eclState = simulator_().vanguard().eclState();
+        return eclState.getSimulationConfig().rock_config().dispersion()
+            || enableBioeffects
+            || eclState.tracer().size() > 0;
+    }
+
     // Initialize the flows, flores, and velocity sparse tables
     void createFlows_()
     {
@@ -634,8 +671,14 @@ private:
         const auto& blockVelocity = simulator_().problem().eclWriter().outputModule().getFlows().blockVelocity();
         const bool isTemp = simulator_().vanguard().eclState().getSimulationConfig().isTemp();
         const bool anyFlores = simulator_().problem().eclWriter().outputModule().getFlows().anyFlores() || isTemp;
-        const bool dispersionActive = simulator_().vanguard().eclState().getSimulationConfig().rock_config().dispersion();
-        if (!dispersionActive && !enableBioeffects && blockVelocity.empty()
+        const bool allVelocities = velocityNeededInternally_();
+        if constexpr (runAssemblyOnGpu) {
+            if (simulator_().vanguard().eclState().tracer().size() > 0) {
+                // linearize_cell() does not store the velocities on the GPU
+                OPM_THROW(std::runtime_error, "Tracers are not supported with the assembly on the GPU");
+            }
+        }
+        if (!allVelocities && blockVelocity.empty()
             && !((anyFlows || !blockFlows.empty()) && flowsInfo_.empty())
             && !(anyFlores && floresInfo_.empty())) {
             return;
@@ -666,7 +709,7 @@ private:
         if (anyFlores) {
             floresInfo_.reserve(numCells, 6 * numCells);
         }
-        if (dispersionActive || enableBioeffects) {
+        if (allVelocities) {
             velocityInfo_.reserve(numCells, 6 * numCells);
         }
         else if (!blockVelocity.empty()) {
@@ -686,12 +729,12 @@ private:
                     }
                     else {
                         flowsInfo_.appendRow(loc_flinfo.begin(), loc_flinfo.begin());
-                        if (!dispersionActive && !enableBioeffects && !anyFlores && blockVelocity.empty()) {
+                        if (!allVelocities && !anyFlores && blockVelocity.empty()) {
                             continue;
                         }
                     }
                 }
-                if (!blockVelocity.empty() && !(dispersionActive || enableBioeffects)) {
+                if (!blockVelocity.empty() && !allVelocities) {
                     if (std::ranges::binary_search(blockVelocity,
                                                    simulator_().vanguard().cartesianIndex(myIdx))) {
                         blockVelocityFound = true;
@@ -741,7 +784,7 @@ private:
                 if (anyFlores) {
                     floresInfo_.appendRow(loc_flinfo.begin(), loc_flinfo.end());
                 }
-                if (dispersionActive || enableBioeffects || blockVelocityFound) {
+                if (allVelocities || blockVelocityFound) {
                     velocityInfo_.appendRow(loc_vlinfo.begin(), loc_vlinfo.end());
                 }
             }

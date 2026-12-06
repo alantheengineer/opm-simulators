@@ -26,8 +26,6 @@
 #include <opm/material/densead/Math.hpp>
 #include <opm/material/fluidstates/CompositionalFluidState.hpp>
 
-#include <opm/input/eclipse/EclipseState/Compositional/CompositionalConfig.hpp>
-
 #include <algorithm>
 #include <array>
 #include <type_traits>
@@ -49,6 +47,8 @@ namespace Opm {
 ///                      test tightens it so the finite-difference comparison is
 ///                      not dominated by flash-convergence noise.
 ///
+/// The flash and the phase properties use the EOS region of the fluid state.
+///
 /// This is a free-function extraction of the wellbore flash that previously
 /// lived inline in CompWell, so it can be unit tested (e.g. by a finite
 /// difference check of the AD derivatives) without instantiating a full
@@ -58,19 +58,18 @@ void flashWellboreFluidState(CompositionalFluidState<T, FluidSystem>& fluid_stat
                              const typename FluidSystem::Scalar flash_tolerance = 1.e-6)
 {
     using Scalar = typename FluidSystem::Scalar;
-    using EOSType = CompositionalConfig::EOSType;
 
     bool single_phase = false;
     if constexpr (std::is_same_v<T, Scalar>) {
         single_phase = PTFlash<Scalar, FluidSystem>::flash_solve_scalar(
-            fluid_state, PTFlashMethod::Ssi, flash_tolerance, EOSType::PR);
+            fluid_state, PTFlashMethod::Ssi, flash_tolerance);
     } else { // Evaluation
         single_phase = PTFlash<Scalar, FluidSystem>::solve(
-            fluid_state, PTFlashMethod::Ssi, flash_tolerance, EOSType::PR);
+            fluid_state, PTFlashMethod::Ssi, flash_tolerance);
     }
 
     constexpr Scalar R = Constants<Scalar>::R;
-    typename FluidSystem::template ParameterCache<T> param_cache {EOSType::PR};
+    typename FluidSystem::template ParameterCache<T> param_cache {fluid_state.eosRegionIndex()};
     param_cache.updatePhase(fluid_state, FluidSystem::oilPhaseIdx);
     const auto Z_L = (param_cache.molarVolume(FluidSystem::oilPhaseIdx) * fluid_state.pressure(FluidSystem::oilPhaseIdx)) /
                      (R * fluid_state.temperature(FluidSystem::oilPhaseIdx));
@@ -110,12 +109,13 @@ void flashWellboreFluidState(CompositionalFluidState<T, FluidSystem>& fluid_stat
 }
 
 /// Flash a fluid state, holding an overall composition, at the given surface
-/// pressure and temperature.
+/// pressure and temperature, with the first reservoir EOS region.
 template <typename FluidSystem, typename T>
 void flashAtSurfaceConditions(CompositionalFluidState<T, FluidSystem>& fluid_state,
                               const typename FluidSystem::Scalar pressure,
                               const typename FluidSystem::Scalar temperature)
 {
+    fluid_state.setEosRegionIndex(0);
     fluid_state.setTemperature(temperature);
     fluid_state.setPressure(FluidSystem::oilPhaseIdx, pressure);
     fluid_state.setPressure(FluidSystem::gasPhaseIdx, pressure);

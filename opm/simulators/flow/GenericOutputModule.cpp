@@ -652,6 +652,31 @@ regionSum(const ScalarBuffer& property,
     return totals;
 }
 
+namespace {
+// How the phase is encoded in an output keyword (doAllocBuffers()).
+enum class EntryPhaseType {
+    // one kw for all fields
+    // RESIDUAL
+    None,
+
+    // append GWO to kw name
+    // KR(G|W|O)
+    GWO,
+
+    // Pure kw controls all, additionally append GWO to kw name for each phase
+    // DEN, DENG, DENW, DENO
+    NGWO,
+
+    // append gas/wat/oil to kw name
+    // SGAS, SWAT, SOIL
+    GasWatOil,
+
+    // Pure kw controls all, then first letter of kw and apply gas/wat/oil for each phase.
+    // VISC, VGAS, VWAT, VOIL
+    NGasWatOil,
+};
+} // anonymous namespace
+
 template<class FluidSystem>
 void GenericOutputModule<FluidSystem>::
 doAllocBuffers(const unsigned bufferSize,
@@ -669,8 +694,11 @@ doAllocBuffers(const unsigned bufferSize,
 
     // Output RESTART_OPM_EXTENDED only when explicitly requested by user.
     for (auto& [keyword, should_write] : rstKeywords) {
-        if (this->isOutputCreationDirective_(keyword) || keyword == "WELLS") {
-            // 'BASIC', 'FREQ' and similar.  Don't attempt to create
+        if (this->isOutputCreationDirective_(keyword) ||
+            this->isPrintFileOnlyReport_(keyword))
+        {
+            // 'BASIC', 'FREQ' and similar, or RPTSCHED report requests
+            // that affect the PRT file only.  Don't attempt to create
             // cell-based output for these keywords and don't warn about
             // not being able to create such cell-based result vectors.
             should_write = 0;
@@ -737,28 +765,6 @@ doAllocBuffers(const unsigned bufferSize,
     if (!alloc_fields) {
         return;
     }
-
-    enum class EntryPhaseType {
-        // one kw for all fields
-        // RESIDUAL
-        None,
-
-        // append GWO to kw name
-        // KR(G|W|O)
-        GWO,
-
-        // Pure kw controls all, additionally append GWO to kw name for each phase
-        // DEN, DENG, DENW, DENO
-        NGWO,
-
-        // append gas/wat/oil to kw name
-        // SGAS, SWAT, SOIL
-        GasWatOil,
-
-        // Pure kw controls all, then first letter of kw and apply gas/wat/oil for each phase.
-        // VISC, VGAS, VWAT, VOIL
-        NGasWatOil,
-    };
 
     struct Entry {
         std::variant<ScalarBuffer*,
@@ -1036,6 +1042,16 @@ isOutputCreationDirective_(const std::string& keyword)
     return (keyword == "BASIC") || (keyword == "FREQ")
         || (keyword == "RESTART")                        // From RPTSCHED
         || (keyword == "SAVE")  || (keyword == "SFREQ"); // Not really supported
+}
+
+template<class FluidSystem>
+bool GenericOutputModule<FluidSystem>::
+isPrintFileOnlyReport_(const std::string& keyword)
+{
+    // RPTSCHED mnemonics for PRT file reports handled elsewhere (well
+    // reports in EclWriter, reservoir volume report through FIPConfig).
+    return (keyword == "WELLS") || (keyword == "WELSPECS")
+        || (keyword == "FIPRESV");
 }
 
 template<class FluidSystem>
