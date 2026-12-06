@@ -690,13 +690,14 @@ computeProperties(const bool                      stopped_or_zero_rate_target,
     this->computePressureDelta();
 }
 
-template<typename FluidSystem, typename Indices>
-typename StandardWellConnections<FluidSystem, Indices>::Eval
-StandardWellConnections<FluidSystem, Indices>::
-connectionRateBrine(Scalar& rate,
-                    const Scalar vap_wat_rate,
-                    const std::vector<EvalWell>& cq_s,
-                    const std::variant<Scalar,EvalWell>& saltConcentration) const
+template <typename FluidSystem, typename Indices>
+std::tuple<typename StandardWellConnections<FluidSystem, Indices>::Eval,
+           typename StandardWellConnections<FluidSystem, Indices>::EvalWell>
+StandardWellConnections<FluidSystem, Indices>::connectionRateBrine(
+    Scalar& rate,
+    const Scalar vap_wat_rate,
+    const std::vector<EvalWell>& cq_s,
+    const std::variant<Scalar, EvalWell>& saltConcentration) const
 {
     // TODO: the application of well efficiency factor has not been tested with an example yet
     const unsigned waterCompIdx = FluidSystem::canonicalToActiveCompIdx(FluidSystem::waterCompIdx);
@@ -712,7 +713,7 @@ connectionRateBrine(Scalar& rate,
     rate = cq_s_sm.value();
 
     cq_s_sm *= well_.wellEfficiencyFactor();
-    return well_.restrictEval(cq_s_sm);
+    return {well_.restrictEval(cq_s_sm), cq_s_sm};
 }
 
 template<typename FluidSystem, typename Indices>

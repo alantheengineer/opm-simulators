@@ -397,8 +397,16 @@ namespace Opm
             std::vector<EvalWell> cq_s(this->num_conservation_quantities_, 0.0);
             EvalWell water_flux_s{0.0};
             EvalWell cq_s_zfrac_effective{0.0};
-            calculateSinglePerf(simulator, perf, well_state, connectionRates,
-                                cq_s, water_flux_s, cq_s_zfrac_effective, deferred_logger);
+            EvalWell cq_s_brine_effective {0.0};
+            calculateSinglePerf(simulator,
+                                perf,
+                                well_state,
+                                connectionRates,
+                                cq_s,
+                                water_flux_s,
+                                cq_s_zfrac_effective,
+                                cq_s_brine_effective,
+                                deferred_logger);
 
             // Equation assembly for this perforation.
             if constexpr (has_polymer && Base::has_polymermw) {
@@ -436,6 +444,16 @@ namespace Opm
                                     perf,
                                     this->primary_variables_.numWellEq(),
                                     this->linSys_);
+            }
+
+            // The salt rate depends on the well's unknowns through the water rate. Without
+            // this a rate controlled well leaves the salt equation of its cells inconsistent.
+            if constexpr (has_brine) {
+                StandardWellAssemble<FluidSystem, Indices>(*this).assembleBrineEq(
+                    cq_s_brine_effective,
+                    perf,
+                    this->primary_variables_.numWellEq(),
+                    this->linSys_);
             }
         }
         // Update the connection
@@ -497,17 +515,17 @@ namespace Opm
 
 
 
-    template<typename TypeTag>
+    template <typename TypeTag>
     void
-    StandardWell<TypeTag>::
-    calculateSinglePerf(const Simulator& simulator,
-                        const int perf,
-                        WellStateType& well_state,
-                        std::vector<RateVector>& connectionRates,
-                        std::vector<EvalWell>& cq_s,
-                        EvalWell& water_flux_s,
-                        EvalWell& cq_s_zfrac_effective,
-                        DeferredLogger& deferred_logger) const
+    StandardWell<TypeTag>::calculateSinglePerf(const Simulator& simulator,
+                                               const int perf,
+                                               WellStateType& well_state,
+                                               std::vector<RateVector>& connectionRates,
+                                               std::vector<EvalWell>& cq_s,
+                                               EvalWell& water_flux_s,
+                                               EvalWell& cq_s_zfrac_effective,
+                                               EvalWell& cq_s_brine_effective,
+                                               DeferredLogger& deferred_logger) const
     {
         const bool allow_cf = this->getAllowCrossFlow() || openCrossFlowAvoidSingularity(simulator);
         const EvalWell& bhp = this->primary_variables_.eval(Bhp);
@@ -610,10 +628,9 @@ namespace Opm
                 saltConcentration = this->extendEval(intQuants.fluidState().saltConcentration());
             }
 
-            connectionRates[perf][Indices::contiBrineEqIdx] =
-                this->connections_.connectionRateBrine(perf_data.brine_rates[perf],
-                                                       perf_rates.vap_wat, cq_s,
-                                                       saltConcentration);
+            std::tie(connectionRates[perf][Indices::contiBrineEqIdx], cq_s_brine_effective)
+                = this->connections_.connectionRateBrine(
+                    perf_data.brine_rates[perf], perf_rates.vap_wat, cq_s, saltConcentration);
         }
 
         if constexpr (has_bioeffects) {

@@ -104,10 +104,12 @@ public:
     using Eval = typename WellInterfaceIndices<FluidSystem, Indices>::Eval;
     using EvalWell = typename StandardWellPrimaryVariables<FluidSystem, Indices>::EvalWell;
 
-    Eval connectionRateBrine(Scalar& rate,
-                             const Scalar vap_wat_rate,
-                             const std::vector<EvalWell>& cq_s,
-                             const std::variant<Scalar,EvalWell>& saltConcentration) const;
+    //! \brief Salt rate of a perforation, for the reservoir and with the well derivatives.
+    std::tuple<Eval, EvalWell>
+    connectionRateBrine(Scalar& rate,
+                        const Scalar vap_wat_rate,
+                        const std::vector<EvalWell>& cq_s,
+                        const std::variant<Scalar, EvalWell>& saltConcentration) const;
 
     Eval connectionRateFoam(const std::vector<EvalWell>& cq_s,
                             const std::variant<Scalar,EvalWell>& foamConcentration,
