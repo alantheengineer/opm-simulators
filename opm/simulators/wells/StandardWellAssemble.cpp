@@ -237,6 +237,20 @@ assembleSourceEq(const EvalWell& resWell_loc,
     eqns.residual()[0][componentIdx] += resWell_loc.value();
 }
 
+template <class FluidSystem, class Indices>
+void
+StandardWellAssemble<FluidSystem, Indices>::assembleBrineEq(const EvalWell& cq_s_brine_effective,
+                                                            const int cell_idx,
+                                                            const int numWellEq,
+                                                            StandardWellEquationsType& eqns1) const
+{
+    StandardWellEquationAccess eqns(eqns1);
+    for (int pvIdx = 0; pvIdx < numWellEq; ++pvIdx) {
+        eqns.C()[0][cell_idx][pvIdx][Indices::contiBrineEqIdx]
+            -= cq_s_brine_effective.derivative(pvIdx + Indices::numEq);
+    }
+}
+
 template<class FluidSystem, class Indices>
 void StandardWellAssemble<FluidSystem,Indices>::
 assembleZFracEq(const EvalWell& cq_s_zfrac_effective,

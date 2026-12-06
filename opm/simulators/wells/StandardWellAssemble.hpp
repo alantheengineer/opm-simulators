@@ -85,6 +85,12 @@ public:
                                const int numWellEq,
                                StandardWellEquationsType& eqns) const;
 
+    //! \brief Couple the salt rate of a perforation to the well's unknowns.
+    void assembleBrineEq(const EvalWell& cq_s_brine_effective,
+                         const int cell_idx,
+                         const int numWellEq,
+                         StandardWellEquationsType& eqns) const;
+
     //! \brief Assemble equation for Z fraction.
     void assembleZFracEq(const EvalWell& cq_s_zfrac_effective,
                          const int cell_idx,
