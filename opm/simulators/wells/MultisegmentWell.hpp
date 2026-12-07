@@ -412,7 +412,20 @@ namespace Opm {
         SegmentFluidState<EvalWell>
         createSegmentFluidState(int seg, const FSInfo& info, DeferredLogger& deferred_logger) const;
 
+        // Temperature and salt concentration used for the wellbore fluid. An injector
+        // carries the injected salt concentration, a producer that of its first connection.
+        FSInfo wellboreConditions(const Simulator& simulator) const;
+
         SegmentPvt segmentPvt(const SegmentFluidState<EvalWell>& fluid_state) const;
+
+        // Add the salt rate of a connection to the reservoir. Salt follows the water and
+        // the well has no salt equation, so only the reservoir source and its coupling
+        // to the well unknowns are set. Does nothing without brine.
+        void assemblePerforationBrineEq(const IntensiveQuantities& int_quants,
+                                        const EvalWell& cq_s_water,
+                                        const int seg,
+                                        const int local_perf_index,
+                                        Scalar& salt_rate);
 
         // assemble the energy equation contribution for a single perforation/connection
         void assemblePerforationEnergyEq(const IntensiveQuantities& int_quants,

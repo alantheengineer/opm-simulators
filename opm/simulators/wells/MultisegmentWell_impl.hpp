@@ -91,10 +91,6 @@ namespace Opm
             OPM_THROW(std::runtime_error, "foam is not supported by multisegment well yet");
         }
 
-        if constexpr (Base::has_brine) {
-            OPM_THROW(std::runtime_error, "brine is not supported by multisegment well yet");
-        }
-
         if constexpr (Base::has_watVapor) {
             OPM_THROW(std::runtime_error, "water evaporation is not supported by multisegment well yet");
         }
@@ -784,7 +780,7 @@ namespace Opm
         computePerfCellPressDiffs(simulator);
 
         // Refresh the fluid state before computing the initial inventory.
-        const auto info = this->getFirstPerfCellConditions(simulator);
+        const auto info = this->wellboreConditions(simulator);
         updateSegmentFluidState(info, deferred_logger);
         computeInitialSegmentInventory(deferred_logger);
     }
@@ -1161,7 +1157,7 @@ namespace Opm
     {
         // Rebuild fluid states from the current primary variables before deriving segment
         // properties, so both use consistent PVT data.
-        const FSInfo info = this->getFirstPerfCellConditions(simulator);
+        const FSInfo info = this->wellboreConditions(simulator);
         updateSegmentFluidState(info, deferred_logger);
 
         for (int seg = 0; seg < this->numberOfSegments(); ++seg) {
@@ -1170,6 +1166,19 @@ namespace Opm
         this->segments_.computeFluidProperties(segment_pvt_,
                                                this->primary_variables_,
                                                deferred_logger);
+    }
+
+    template <typename TypeTag>
+    typename MultisegmentWell<TypeTag>::FSInfo
+    MultisegmentWell<TypeTag>::wellboreConditions(const Simulator& simulator) const
+    {
+        FSInfo info = this->getFirstPerfCellConditions(simulator);
+        if constexpr (has_brine) {
+            if (this->isInjector()) {
+                info.saltConcentration = this->wsalt();
+            }
+        }
+        return info;
     }
 
     template <typename TypeTag>
@@ -1974,6 +1983,12 @@ namespace Opm
                         assemblePerforationEq(seg, local_perf_index, comp_idx, comp_idx, cq_s_effective, this->linSys_);
                 }
 
+                assemblePerforationBrineEq(int_quants,
+                                           cq_s[watCompIdx],
+                                           seg,
+                                           local_perf_index,
+                                           perf_data.brine_rates[local_perf_index]);
+
                 // assembling the energy equation for the perforation if needed
                 if constexpr (has_energy) {
                     assemblePerforationEnergyEq(int_quants, cq_s, seg, local_perf_index, deferred_logger);
@@ -1996,7 +2011,7 @@ namespace Opm
         // Needed to construct the injector wellhead fluid state.
         [[maybe_unused]] FSInfo info{};
         if constexpr (has_energy) {
-            info = this->getFirstPerfCellConditions(simulator);
+            info = this->wellboreConditions(simulator);
         }
 
         for (int seg = 0; seg < nseg; ++seg) {
@@ -2734,6 +2749,33 @@ namespace Opm
         }
         // scaled to the same magnitude as the mass-balance equations, see energy_scaling_factor_
         return energy_scaling_factor_ * energy_rate;
+    }
+
+    template <typename TypeTag>
+    void
+    MultisegmentWell<TypeTag>::assemblePerforationBrineEq(const IntensiveQuantities& int_quants,
+                                                          const EvalWell& cq_s_water,
+                                                          const int seg,
+                                                          const int local_perf_index,
+                                                          Scalar& salt_rate)
+    {
+        if constexpr (has_brine) {
+            EvalWell cq_s_salt = cq_s_water;
+            if (this->isInjector()) {
+                cq_s_salt *= this->wsalt();
+            } else {
+                cq_s_salt *= this->extendEval(int_quants.fluidState().saltConcentration());
+            }
+            // the efficiency factor is applied to the reported rate in the output layer
+            salt_rate = cq_s_salt.value();
+            cq_s_salt *= this->well_efficiency_factor_;
+
+            this->connectionRates_[local_perf_index][Indices::contiBrineEqIdx]
+                = Base::restrictEval(cq_s_salt);
+
+            MultisegmentWellAssemble(*this).assemblePerforationBrineEq(
+                seg, local_perf_index, cq_s_salt, this->linSys_);
+        }
     }
 
     template <typename TypeTag>
