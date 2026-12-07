@@ -491,7 +491,7 @@ private:
     int runWaterOnlyEnergy(const Phases& phases);
 
     /// Run a single-phase water simulation with brine, optionally with
-    /// salt precipitation.
+    /// salt precipitation and thermal/energy effects.
     ///
     /// Called from dispatchDynamic_()
     ///
