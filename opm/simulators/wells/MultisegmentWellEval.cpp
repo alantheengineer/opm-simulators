@@ -148,7 +148,9 @@ getWellConvergence(const WellState<Scalar, IndexTraits>& well_state,
     // TODO: when enable_energy is true, at the current stage, B_avg can be baseif_.numConservationQuantities() if calculated in BlackoilWellModel
     // or baseif_.numConservationQuantities() + 1 if calculated in getReservoirConvergence() in BlackoilModel
     // we are only accessing the first baseif_.numConservationQuantities() elements with current form of the code
-    assert(int(B_avg.size()) == baseif_.numConservationQuantities() || enable_energy);
+
+    // With brine, B_avg also carries a salt entry that the well does not use.
+    assert(int(B_avg.size()) >= baseif_.numConservationQuantities());
 
     // checking if any residual is NaN or too large. The two large one is only handled for the well flux
     std::vector<std::vector<Scalar>> abs_residual(this->numberOfSegments(),

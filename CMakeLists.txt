@@ -863,7 +863,9 @@ macro(opm-simulators_targets_hook)
     oilwater_polymer_injectivity
     onephase
     onephase_brine
+    onephase_brine_energy
     onephase_brine_saltprec
+    onephase_brine_saltprec_energy
     onephase_energy
     onephase_energy_tpsa
     onephase_tpsa

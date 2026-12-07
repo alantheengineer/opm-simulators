@@ -59,7 +59,9 @@
 #include <flow/flow_oilwater_polymer_injectivity.hpp>
 #include <flow/flow_onephase.hpp>
 #include <flow/flow_onephase_brine.hpp>
+#include <flow/flow_onephase_brine_energy.hpp>
 #include <flow/flow_onephase_brine_saltprec.hpp>
+#include <flow/flow_onephase_brine_saltprec_energy.hpp>
 #include <flow/flow_onephase_energy.hpp>
 #include <flow/flow_onephase_energy_tpsa.hpp>
 #include <flow/flow_onephase_tpsa.hpp>
@@ -67,8 +69,23 @@
 #include <flow/flow_solvent.hpp>
 #include <flow/flow_solvent_foam.hpp>
 
+#include <cstddef>
 #include <cstdlib>
 #include <iostream>
+
+namespace
+{
+
+// Water and brine only, plus energy in a thermal run.
+bool
+isWaterOnlyBrine(const Opm::Phases& phases, const bool thermal)
+{
+    const std::size_t numPhases = thermal ? 3 : 2;
+    return phases.active(Opm::Phase::WATER) && phases.active(Opm::Phase::BRINE)
+        && phases.size() == numPhases;
+}
+
+} // namespace
 
 // ---------------------------------------------------------------------------
 // Implementation of dispatchDynamic_()
@@ -98,9 +115,8 @@ int Opm::Main::dispatchDynamic_()
         return this->runWaterOnly(phases);
     }
 
-    // water-only case with brine
-    else if (phases.size() == 2 && phases.active(Phase::WATER) && phases.active(Phase::BRINE)
-             && !thermal) {
+    // water-only case with brine, with or without energy
+    else if (isWaterOnlyBrine(phases, thermal)) {
         return this->runWaterOnlyBrine(phases);
     }
 
@@ -348,16 +364,26 @@ int Opm::Main::runWaterOnlyEnergy(const Phases& phases)
 int
 Opm::Main::runWaterOnlyBrine(const Phases& phases)
 {
-    if (!phases.active(Phase::WATER) || !phases.active(Phase::BRINE) || phases.size() != 2) {
+    const bool thermal = eclipseState_->getSimulationConfig().isThermal();
+    const bool saltprec = eclipseState_->getSimulationConfig().hasPRECSALT();
+
+    if (!isWaterOnlyBrine(phases, thermal)) {
         if (outputCout_) {
             std::cerr << "No valid configuration is found for water-only brine "
-                         "simulation, the valid option is water + brine\n";
+                         "simulation, valid options include "
+                         "water + brine, water + brine + thermal\n";
         }
 
         return EXIT_FAILURE;
     }
 
-    if (eclipseState_->getSimulationConfig().hasPRECSALT()) {
+    if (thermal) {
+        return saltprec
+            ? flowWaterOnlyBrineSaltprecEnergyMain(argc_, argv_, outputCout_, outputFiles_)
+            : flowWaterOnlyBrineEnergyMain(argc_, argv_, outputCout_, outputFiles_);
+    }
+
+    if (saltprec) {
         return flowWaterOnlyBrineSaltprecMain(argc_, argv_, outputCout_, outputFiles_);
     }
 

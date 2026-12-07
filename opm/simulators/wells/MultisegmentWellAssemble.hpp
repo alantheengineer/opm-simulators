@@ -140,6 +140,13 @@ public:
                                const EvalWell& cq_s_effective,
                                Equations& eqns) const;
 
+    //! \brief Couple the salt rate of a perforation to the well unknowns.
+    //! \details The well has no salt equation, so only the matrix C is touched.
+    void assemblePerforationBrineEq(const int seg,
+                                    const int local_perf_index,
+                                    const EvalWell& cq_s_salt_effective,
+                                    Equations& eqns) const;
+
 private:
     const WellInterfaceIndices<FluidSystem,Indices>& well_; //!< Reference to well
 };

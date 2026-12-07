@@ -434,6 +434,21 @@ assemblePerforationEq(const int seg,
     }
 }
 
+template <class FluidSystem, class Indices>
+void
+MultisegmentWellAssemble<FluidSystem, Indices>::assemblePerforationBrineEq(
+    const int seg,
+    const int local_perf_index,
+    const EvalWell& cq_s_salt_effective,
+    Equations& eqns1) const
+{
+    MultisegmentWellEquationAccess<Scalar, IndexTraits, numWellEq, Indices::numEq> eqns(eqns1);
+    for (int pv_idx = 0; pv_idx < numWellEq; ++pv_idx) {
+        eqns.C()[seg][local_perf_index][pv_idx][Indices::contiBrineEqIdx]
+            -= cq_s_salt_effective.derivative(pv_idx + Indices::numEq);
+    }
+}
+
 
 #include <opm/simulators/utils/InstantiationIndicesMacros.hpp>
 
