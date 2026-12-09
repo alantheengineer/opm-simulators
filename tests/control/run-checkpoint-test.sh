@@ -12,6 +12,7 @@
 # Usage: run-checkpoint-test.sh FLOW CLIENT DECK OUTPUT_DIR
 
 set -uo pipefail
+source "$(dirname "$0")/control-port.sh"
 
 flow=$1
 client=$2
@@ -31,10 +32,10 @@ fail() {
 rm -rf "$out"
 mkdir -p "$out/control" "$out/resume" "$out/controlled-resume" "$out/saved" "$out/reference"
 
-port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-"$flow" "$deck" --output-dir="$out/control" --control-endpoint="127.0.0.1:$port" \
+"$flow" "$deck" --output-dir="$out/control" --control-endpoint=127.0.0.1:0 \
     > "$out/control.log" 2>&1 &
 pid=$!
+port=$(control_port "$out/control.log" "$pid") || fail "controlled run did not start its control server"
 if ! "$client" "127.0.0.1:$port" --stop-at-step=5 --checkpoint-label=half; then
     kill "$pid" 2> /dev/null
     fail "client failed"
@@ -47,10 +48,10 @@ checkpoint="$out/control/$name-half.OPMRST"
 "$flow" "$deck" --output-dir="$out/resume" --load-file="$checkpoint" --load-step=5 \
     > "$out/resume.log" 2>&1 || fail "run from the checkpoint exited with $?"
 
-port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 "$flow" "$deck" --output-dir="$out/controlled-resume" --load-file="$checkpoint" --load-step=5 \
-    --control-endpoint="127.0.0.1:$port" > "$out/controlled-resume.log" 2>&1 &
+    --control-endpoint=127.0.0.1:0 > "$out/controlled-resume.log" 2>&1 &
 pid=$!
+port=$(control_port "$out/controlled-resume.log" "$pid") || fail "controlled run did not start its control server"
 if ! "$client" "127.0.0.1:$port" --stop-at-step=end > "$out/controlled-resume.client.log"; then
     kill "$pid" 2> /dev/null
     fail "client of the run from the checkpoint failed"

@@ -16,6 +16,7 @@ deck=$3
 out=$4
 ranks=${5:-1}
 here=$(dirname "$0")
+source "$here/control-port.sh"
 change=${6:-$here/schedule-change.txt}
 refused=${7:-$here/schedule-refused.txt}
 name=$(basename "$deck" .DATA)
@@ -52,10 +53,10 @@ PY
 "${launch[@]}" "$flow" "$out/deck/$name.DATA" --output-dir="$out/reference" > "$out/reference.log" 2>&1 \
     || fail "reference run exited with $?"
 
-port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-"${launch[@]}" "$flow" "$deck" --output-dir="$out/control" --control-endpoint="127.0.0.1:$port" \
+"${launch[@]}" "$flow" "$deck" --output-dir="$out/control" --control-endpoint=127.0.0.1:0 \
     > "$out/control.log" 2>&1 &
 pid=$!
+port=$(control_port "$out/control.log" "$pid") || fail "controlled run did not start its control server"
 
 if ! "$client" "127.0.0.1:$port" --stop-at-step=5 --schedule-file="$change" \
     --refused-schedule-file="$refused" > "$out/client.log"; then
