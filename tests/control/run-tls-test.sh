@@ -11,6 +11,7 @@ client=$2
 deck=$3
 out=$4
 here=$(dirname "$0")
+source "$here/control-port.sh"
 
 fail() {
     echo "FAILED: $*"
@@ -28,11 +29,11 @@ echo "tls-test-token" > "$out/tls/token"
 
 "$flow" "$deck" --output-dir="$out/normal" > "$out/normal.log" 2>&1 || fail "normal run exited with $?"
 
-port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-"$flow" "$deck" --output-dir="$out/control" --control-endpoint="127.0.0.1:$port" \
+"$flow" "$deck" --output-dir="$out/control" --control-endpoint=127.0.0.1:0 \
     --control-token-file="$out/tls/token" --control-tls-cert="$out/tls/cert.pem" \
     --control-tls-key="$out/tls/key.pem" > "$out/control.log" 2>&1 &
 pid=$!
+port=$(control_port "$out/control.log" "$pid") || fail "controlled run did not start its control server"
 
 if ! "$client" "127.0.0.1:$port" --token-file="$out/tls/token" --tls-ca="$out/tls/cert.pem"; then
     kill "$pid" 2> /dev/null

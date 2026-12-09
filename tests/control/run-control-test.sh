@@ -16,6 +16,7 @@ deck=$3
 out=$4
 ranks=${5:-1}
 here=$(dirname "$0")
+source "$here/control-port.sh"
 
 launch=()
 if [ "$ranks" -gt 1 ]; then
@@ -39,10 +40,10 @@ mkdir -p "$out/normal" "$out/control"
 "${launch[@]}" "$flow" "$deck" --output-dir="$out/normal" > "$out/normal.log" 2>&1 \
     || fail "normal run exited with $?"
 
-port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-"${launch[@]}" "$flow" "$deck" --output-dir="$out/control" --control-endpoint="127.0.0.1:$port" \
+"${launch[@]}" "$flow" "$deck" --output-dir="$out/control" --control-endpoint=127.0.0.1:0 \
     > "$out/control.log" 2>&1 &
 pid=$!
+port=$(control_port "$out/control.log" "$pid") || fail "controlled run did not start its control server"
 
 if ! "$client" "127.0.0.1:$port" --pressure-file="$out/pressure.txt"; then
     kill "$pid" 2> /dev/null

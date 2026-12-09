@@ -11,6 +11,7 @@
 # ctest, as timings on shared machines are too noisy to assert on.
 
 set -uo pipefail
+source "$(dirname "$0")/control-port.sh"
 
 flow=$1
 client=$2
@@ -40,10 +41,10 @@ normal() {
 
 controlled() {
     local dir=$1 stop=$2 port pid
-    port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
     "${launch[@]}" "$flow" "$deck" "${args[@]}" --output-dir="$dir" \
-        --control-endpoint="127.0.0.1:$port" > "$dir.log" 2>&1 &
+        --control-endpoint=127.0.0.1:0 > "$dir.log" 2>&1 &
     pid=$!
+    port=$(control_port "$dir.log" "$pid") || { echo "control server did not start, see $dir.log"; return 1; }
     if ! "$client" "127.0.0.1:$port" --stop-at-step="$stop" > "$dir.client.log" 2>&1; then
         kill "$pid" 2> /dev/null
         wait "$pid"
