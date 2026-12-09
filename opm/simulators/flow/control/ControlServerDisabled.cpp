@@ -22,6 +22,7 @@
 #include <opm/simulators/flow/control/ControlServer.hpp>
 
 #include <stdexcept>
+#include <string>
 
 // Used when the build has no gRPC. controlOptions() rejects an endpoint
 // before this is reached.
@@ -60,6 +61,29 @@ ControlServer::reply(Reply)
 void
 ControlServer::publishStatus(const Status&)
 {
+}
+
+void
+ControlServer::progress(const Status&)
+{
+}
+
+bool
+ControlServer::cancelRequested() const
+{
+    return false;
+}
+
+bool
+ControlServer::abortRequested() const
+{
+    return false;
+}
+
+std::string
+ControlServer::abortReason() const
+{
+    return {};
 }
 
 } // namespace Opm::Control
