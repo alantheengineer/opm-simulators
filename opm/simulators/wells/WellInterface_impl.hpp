@@ -461,7 +461,7 @@ namespace Opm
             Scalar inj_limit = inj_controls.bhp_limit;
             const bool has_thp = this->wellHasTHPConstraints(summary_state);
             if (has_thp){
-                std::vector<Scalar> rates(this->num_conservation_quantities_);
+                std::vector<Scalar> rates(this->number_of_phases_, 0.0);
                 if (this->isInjector()){
                     const Scalar bhp_thp = WellBhpThpCalculator(*this).
                                                 calculateBhpFromThp(well_state, rates,

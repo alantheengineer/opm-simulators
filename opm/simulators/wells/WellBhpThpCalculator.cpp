@@ -32,6 +32,7 @@
 
 #include <opm/material/densead/Evaluation.hpp>
 #include <opm/material/fluidsystems/BlackOilDefaultFluidSystemIndices.hpp>
+#include <opm/material/fluidsystems/PhaseUsageInfo.hpp>
 
 #include <opm/simulators/utils/DeferredLoggingErrorHelpers.hpp>
 
@@ -42,11 +43,41 @@
 #include <cassert>
 #include <cmath>
 #include <optional>
+#include <vector>
 
 #include <fmt/format.h>
 
 static constexpr bool extraBhpAtThpLimitOutput = false;
 static constexpr bool extraThpFromBhpOutput = false;
+
+namespace
+{
+
+// VFP lookups take water, oil and gas rates. Callers pass either those three, or one rate
+// per active phase when fewer than three phases are active. Inactive phases get zero rate.
+// With three rates the input is returned as it is and storage is not used.
+template <class Value, class IndexTraits>
+const std::vector<Value>&
+vfpRates(const std::vector<Value>& rates,
+         const Opm::PhaseUsageInfo<IndexTraits>& pu,
+         std::vector<Value>& storage)
+{
+    if (rates.size() == 3) {
+        return rates;
+    }
+    assert(static_cast<int>(rates.size()) == static_cast<int>(pu.numActivePhases()));
+
+    storage.assign(3, Value(rates.front() * 0.0));
+    for (const int phase :
+         {IndexTraits::waterPhaseIdx, IndexTraits::oilPhaseIdx, IndexTraits::gasPhaseIdx}) {
+        if (pu.phaseIsActive(phase)) {
+            storage[phase] = rates[pu.canonicalToActivePhaseIdx(phase)];
+        }
+    }
+    return storage;
+}
+
+} // anonymous namespace
 
 namespace Opm {
 
@@ -115,11 +146,12 @@ calculateThpFromBhp(const std::vector<Scalar>& rates,
                     const Scalar thp_limit,
                     DeferredLogger& deferred_logger) const
 {
-    assert(int(rates.size()) == 3); // the vfp related only supports three phases now.
+    std::vector<Scalar> storage;
+    const auto& vfp_rates = vfpRates(rates, well_.phaseUsage(), storage);
 
-    const Scalar aqua = rates[IndexTraits::waterPhaseIdx];
-    const Scalar liquid = rates[IndexTraits::oilPhaseIdx];
-    const Scalar vapour = rates[IndexTraits::gasPhaseIdx];
+    const Scalar aqua = vfp_rates[IndexTraits::waterPhaseIdx];
+    const Scalar liquid = vfp_rates[IndexTraits::oilPhaseIdx];
+    const Scalar vapour = vfp_rates[IndexTraits::gasPhaseIdx];
 
     // pick the density in the top layer
     Scalar thp = 0.0;
@@ -232,16 +264,17 @@ computeBhpAtThpLimitProd(const std::function<std::vector<Scalar>(const Scalar)>&
                                                                 well_.gravity());
 
     auto fbhp = [this, &controls, thp_limit, dp, alq_value](const std::vector<Scalar>& rates) {
-        assert(rates.size() == 3);
+        std::vector<Scalar> storage;
+        const auto& vfp_rates = vfpRates(rates, well_.phaseUsage(), storage);
         const auto& wfr =  well_.vfpProperties()->getExplicitWFR(controls.vfp_table_number,
                                                                 well_.indexOfWell());
         const auto& gfr = well_.vfpProperties()->getExplicitGFR(controls.vfp_table_number,
                                                                 well_.indexOfWell());
         const bool use_vfpexp = well_.useVfpExplicit();
         const Scalar bhp = well_.vfpProperties()->getProd()->bhp(controls.vfp_table_number,
-                                                                 rates[Water],
-                                                                 rates[Oil],
-                                                                 rates[Gas],
+                                                                 vfp_rates[Water],
+                                                                 vfp_rates[Oil],
+                                                                 vfp_rates[Gas],
                                                                  thp_limit,
                                                                  alq_value,
                                                                  wfr,
@@ -251,8 +284,10 @@ computeBhpAtThpLimitProd(const std::function<std::vector<Scalar>(const Scalar)>&
     };
 
     // Make the flo() function.
-    auto flo = [&table](const std::vector<Scalar>& rates) {
-        return detail::getFlo(table, rates[Water], rates[Oil], rates[Gas]);
+    auto flo = [this, &table](const std::vector<Scalar>& rates) {
+        std::vector<Scalar> storage;
+        const auto& vfp_rates = vfpRates(rates, well_.phaseUsage(), storage);
+        return detail::getFlo(table, vfp_rates[Water], vfp_rates[Oil], vfp_rates[Gas]);
     };
 
     // Find the bhp-point where production becomes nonzero.
@@ -285,14 +320,20 @@ computeBhpAtThpLimitInj(const std::function<std::vector<Scalar>(const Scalar)>& 
                         const bool throwOnError,
                         DeferredLogger& deferred_logger) const
 {
+    // The solve reads the rates as water, oil and gas.
+    const std::function<std::vector<Scalar>(const Scalar)> vfp_frates
+        = [this, &frates](const Scalar bhp) {
+              const std::vector<Scalar> rates = frates(bhp);
+              std::vector<Scalar> storage;
+              return vfpRates(rates, well_.phaseUsage(), storage);
+          };
+
     if (throwOnError) {
-        return computeBhpAtThpLimitInjImpl<ThrowOnError>(frates, summary_state,
-                                                         rho, flo_rel_tol,
-                                                         max_iteration, deferred_logger);
+        return computeBhpAtThpLimitInjImpl<ThrowOnError>(
+            vfp_frates, summary_state, rho, flo_rel_tol, max_iteration, deferred_logger);
     } else {
-        return computeBhpAtThpLimitInjImpl<WarnAndContinueOnError>(frates, summary_state,
-                                                                   rho, flo_rel_tol,
-                                                                   max_iteration, deferred_logger);
+        return computeBhpAtThpLimitInjImpl<WarnAndContinueOnError>(
+            vfp_frates, summary_state, rho, flo_rel_tol, max_iteration, deferred_logger);
     }
 }
 
@@ -356,15 +397,16 @@ calculateBhpFromThp(const WellState<Scalar, IndexTraits>& well_state,
     // so iterations on a higher level will be required. Some investigation might be needed when
     // we face problems under THP control.
 
-    assert(int(rates.size()) == 3); // the vfp related only supports three phases now.
+    std::vector<EvalWell> storage;
+    const auto& vfp_rates = vfpRates(rates, well_.phaseUsage(), storage);
 
     static constexpr int Water = IndexTraits::waterPhaseIdx;
     static constexpr int Oil = IndexTraits::oilPhaseIdx;
     static constexpr int Gas = IndexTraits::gasPhaseIdx;
 
-    const EvalWell aqua = rates[Water];
-    const EvalWell liquid = rates[Oil];
-    const EvalWell vapour = rates[Gas];
+    const EvalWell aqua = vfp_rates[Water];
+    const EvalWell liquid = vfp_rates[Oil];
+    const EvalWell vapour = vfp_rates[Gas];
     const Scalar thp_limit = well_.getTHPConstraint(summaryState);
     Scalar vfp_ref_depth;
     EvalWell bhp_tab;
@@ -897,16 +939,17 @@ isStableSolution(const WellState<Scalar, IndexTraits>& well_state,
                  const std::vector<Scalar>& rates,
                  const SummaryState& summaryState) const
 {
-    assert(int(rates.size()) == 3); // the vfp related only supports three phases now.
     assert(well_.isProducer()); // only valid for producers
+    std::vector<Scalar> storage;
+    const auto& vfp_rates = vfpRates(rates, well_.phaseUsage(), storage);
 
     static constexpr int Water = IndexTraits::waterPhaseIdx;
     static constexpr int Oil = IndexTraits::oilPhaseIdx;
     static constexpr int Gas = IndexTraits::gasPhaseIdx;
 
-    const Scalar aqua = rates[Water];
-    const Scalar liquid = rates[Oil];
-    const Scalar vapour = rates[Gas];
+    const Scalar aqua = vfp_rates[Water];
+    const Scalar liquid = vfp_rates[Oil];
+    const Scalar vapour = vfp_rates[Gas];
     const Scalar thp = well_.getTHPConstraint(summaryState);
 
     const auto& controls = well.productionControls(summaryState);
@@ -953,9 +996,11 @@ estimateStableBhp(const WellState<Scalar, IndexTraits>& well_state,
     const Scalar thp = well_.getTHPConstraint(summaryState);
     const auto& table = well_.vfpProperties()->getProd()->getTable(controls.vfp_table_number);
 
-    const Scalar aqua = rates[IndexTraits::waterPhaseIdx];
-    const Scalar liquid = rates[IndexTraits::oilPhaseIdx];
-    const Scalar vapour = rates[IndexTraits::gasPhaseIdx];
+    std::vector<Scalar> storage;
+    const auto& vfp_rates = vfpRates(rates, well_.phaseUsage(), storage);
+    const Scalar aqua = vfp_rates[IndexTraits::waterPhaseIdx];
+    const Scalar liquid = vfp_rates[IndexTraits::oilPhaseIdx];
+    const Scalar vapour = vfp_rates[IndexTraits::gasPhaseIdx];
     Scalar flo = detail::getFlo(table, aqua, liquid, vapour);
     Scalar wfr, gfr;
     if (well_.useVfpExplicit() || -flo < table.getFloAxis().front()) {
