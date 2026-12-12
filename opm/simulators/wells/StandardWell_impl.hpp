@@ -1053,13 +1053,15 @@ namespace Opm
                 const Scalar thp_limit = this->getTHPConstraint(summaryState);
                 // Lift gas applies to producers only.
                 const std::optional<Scalar> alq = this->isProducer()
-                    ? std::optional<Scalar>(this->getALQ(well_state)) : std::nullopt;
-                const Scalar thp = WellBhpThpCalculator(*this).calculateThpFromBhp(well_rates_bhp_limit,
-                                                                                   bhp_limit,
-                                                                                   this->getRefDensity(),
-                                                                                   alq,
-                                                                                   thp_limit,
-                                                                                   deferred_logger);
+                    ? std::optional<Scalar>(this->getALQ(well_state))
+                    : std::nullopt;
+                const Scalar thp
+                    = WellBhpThpCalculator(*this).calculateThpFromBhp(well_rates_bhp_limit,
+                                                                      bhp_limit,
+                                                                      this->getRefDensity(),
+                                                                      alq,
+                                                                      thp_limit,
+                                                                      deferred_logger);
                 if ( (this->isProducer() && thp < thp_limit) || (this->isInjector() && thp > thp_limit) ) {
                     this->operability_status_.obey_thp_limit_under_bhp_limit = false;
                 }
